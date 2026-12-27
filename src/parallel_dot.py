@@ -1,92 +1,109 @@
-import numpy as np
+#!/usr/bin/env python3
 from mpi4py import MPI
+import numpy as np
+import sys
 
+def make_counts_displs(M, size):
+    """
+    Возвращает два массива: rcounts (сколько элементов получает каждый процесс)
+    и displs (смещение (в элементах) начала блока для процесса)
+    Сеансы распределяются почти поровну, а первые (M % size)
+    процессов получают по одному элементу больше
+    """
+    base = M // size # минимум элементов у каждого процесса
+    extra = M % size # сколько процессов получит +1 элемент
 
-def read_params(filepath="data/in.dat"):
-    with open(filepath, "r") as f:
-        lines = [line.strip() for line in f if line.strip()]
-    N = int(lines[0])
-    M = int(lines[1])
-    return M, N
-
-def read_matrix(filepath="data/AData.dat", M=None, N=None):
-    with open(filepath, "r") as f:
-        values = [float(line.strip()) for line in f if line.strip()]
-    A = np.array(values, dtype=np.float64).reshape(M, N)
-    return A
-
-def read_vector(filepath="data/xData.dat", N=None):
-    with open(filepath, "r") as f:
-        values = [float(line.strip()) for line in f if line.strip()]
-    x = np.array(values, dtype=np.float64)
-    return x
-
-def write_result(b, filepath="Results_parallel_dot.dat"):
-    with open(filepath, "w") as f:
-        for v in b:
-            f.write(f"{v}\n")
-
-def auxiliary_arrays_determination(M, numprocs):
-    ave, res = divmod(M, numprocs)
-    rcounts = np.empty(numprocs, dtype=np.int32)
-    displs = np.empty(numprocs, dtype=np.int32)
+    rcounts = np.array([base + 1 if rank < extra else base for rank in range(size)],
+                       dtype='i')
+    # Смещения считаем в элементах, а не в байтах – MPI будет переводить.
+    displs = np.empty(size, dtype='i')
     displs[0] = 0
-    for k in range(numprocs):
-        rcounts[k] = ave + 1 if k < res else ave
-        if k > 0:
-            displs[k] = displs[k-1] + rcounts[k-1]
+    for i in range(1, size):
+        displs[i] = displs[i-1] + rcounts[i-1]
+
     return rcounts, displs
 
+
 def main():
+    # Инициализация MPI
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
-    numprocs = comm.Get_size()
+    size = comm.Get_size()
 
+    # Параметры задачи
     if rank == 0:
-        M, N = read_params("data/in.dat")
-        A = read_matrix("data/AData.dat", M, N)
-        x = read_vector("data/xData.dat", M)
+        if len(sys.argv) > 1:
+            try:
+                M = int(sys.argv[1])
+                if M <= 0:
+                    raise ValueError
+            except ValueError:
+                print("Usage: mpiexec -n <proc> python parallel_dot.py [M>0]")
+                sys.exit(1)
+        else:
+            M = 20 # примерный размер, если пользователь не указал
     else:
-        M = N = None
-        A = x = None
+        M = None # другие процессы пока ничего не знают
 
+    # Рассылаем значение M всем процессам
     M = comm.bcast(M, root=0)
-    N = comm.bcast(N, root=0)
 
-    rcounts_rows, displs_rows = auxiliary_arrays_determination(M, numprocs)
-    local_M = rcounts_rows[rank]
+    # Генерация данных (только процесс 0)
+    if rank == 0:
+        a = np.arange(1, M + 1, dtype='float64')   # [1, 2, … , M]
+    else:
+        a = None
 
-    sendcounts_A = (rcounts_rows * N).astype(np.int32)
-    displs_A = (displs_rows * N).astype(np.int32)
+    # Подготовка rcounts / displs и Scatterv
+    rcounts, displs = make_counts_displs(M, size)
 
-    A_part = np.empty((local_M, N), dtype=np.float64)
-    comm.Scatterv([A, sendcounts_A, displs_A, MPI.DOUBLE],
-                  [A_part, local_M * N, MPI.DOUBLE],
+    # Выделяем буфер получателя под необходимое число элементов
+    local_n = rcounts[rank]
+    a_local = np.empty(local_n, dtype='float64')
+
+    # Scatterv работает с «сырыми» буферами
+    comm.Scatterv([a, rcounts, displs, MPI.DOUBLE], # sendbuf передаёт только на root
+                  [a_local, MPI.DOUBLE], # recvbuf передаёт на всех
                   root=0)
 
-    x_part = np.empty(local_M, dtype=np.float64)
-    comm.Scatterv([x, rcounts_rows, displs_rows, MPI.DOUBLE],
-                  [x_part, local_M, MPI.DOUBLE],
-                  root=0)
+    # Локальное вычисление скалярного произведения части вектора на себя
+    local_dot = np.dot(a_local, a_local)   # скаляр для своей части
 
-    if local_M > 0:
-        b_temp = np.dot(A_part.T, x_part)
-    else:
-        b_temp = np.zeros(N, dtype=np.float64)
+    # Глобальная редукция
+    # Вариант 1 – Reduce - результат только на rank 0
+    global_dot_reduce = np.empty(1, dtype='float64')
+    comm.Reduce([local_dot, MPI.DOUBLE],
+                [global_dot_reduce, MPI.DOUBLE],
+                op=MPI.SUM,
+                root=0)
 
+    # Вариант 2 – Allreduce - результат одинаковый на всех процессах
+    global_dot_allreduce = np.empty(1, dtype='float64')
+    comm.Allreduce([local_dot, MPI.DOUBLE],
+                   [global_dot_allreduce, MPI.DOUBLE],
+                   op=MPI.SUM)
+
+    # Проверка правильности (только процесс 0 делает последовательный расчёт)
     if rank == 0:
-        b = np.empty(N, dtype=np.float64)
+        # Последовательный способ вычисления:
+        sequential = np.dot(a, a)
+
+        print(f"Размер вектора M = {M}")
+        print(f"Последовательный a*a = {sequential}")
+
+        print(f"Reduce (только rank 0) = {global_dot_reduce[0]}")
+        print(f"Allreduce (все ранги) = {global_dot_allreduce[0]}")
+
+        # Сравним
+        eps = 1e-12
+        ok_reduce = abs(sequential - global_dot_reduce[0]) < eps
+        ok_allreduce = abs(sequential - global_dot_allreduce[0])< eps
+
+        print(f"Reduce корректен? {'ДА' if ok_reduce else 'НЕТ'}")
+        print(f"Allreduce корректен? {'ДА' if ok_allreduce else 'НЕТ'}")
     else:
-        b = None
+        pass
 
-    comm.Reduce([b_temp, N, MPI.DOUBLE],
-                [b, N, MPI.DOUBLE],
-                op=MPI.SUM, root=0)
-
-    if rank == 0:
-        write_result(b, "Results_parallel_dot.dat")
-        # Вывод только результата (вектора) в консоль
-        print(b)
 
 if __name__ == "__main__":
     main()

@@ -170,7 +170,6 @@ Allreduce корректен? ДА
 **Цель:** Написать программу, которая вычисляет `b = A.T @ x`, где `A` – матрица размера `M x N`, `x` – вектор длины `M`.
 
 **Код:**
-
 ```python
 #!/usr/bin/env python3
 import sys
@@ -229,8 +228,8 @@ def main():
     size = comm.Get_size()
 
     # Чтение размеров M, N (процесс 0) и их рассылка всем процессам
-    M = np.array(0, dtype=np.int32)  # количество строк
-    N = np.array(0, dtype=np.int32)  # количество столбцов
+    M = np.array(0, dtype=np.int32) # количество строк
+    N = np.array(0, dtype=np.int32) # количество столбцов
 
     if rank == 0:
         M, N = read_params("data/in.dat")
@@ -260,7 +259,7 @@ def main():
 
         # Формируем buffer для Scatterv
         sendbuf_A = [A.ravel(),
-                     rcounts * int(N),  # количество элементов (строк * N)
+                     rcounts * int(N), # количество элементов (строк * N)
                      displs * int(N),  # смещение в элементах
                      MPI.DOUBLE]
     else:
@@ -283,7 +282,7 @@ def main():
                 x[i] = float(f.readline().strip())
 
         sendbuf_x = [x,
-                     rcounts,  # количество элементов у каждого процесса
+                     rcounts, # количество элементов у каждого процесса
                      displs,
                      MPI.DOUBLE]
     else:
@@ -295,7 +294,7 @@ def main():
                   root=0)
 
     # Параллельные вычисления
-    comm.Barrier()  # синхронизация перед измерением времени
+    comm.Barrier() # синхронизация перед измерением времени
     start = time.time()
 
     # A_loc.T имеет размер N × local_M, умножаем на x_loc (local_M)
@@ -332,7 +331,7 @@ def main():
         print(f"Время вычисления (только умножение + редукция): {elapsed:.6f} с")
 
         # Записываем результат в файл
-        with open("Results_parallel_dot.dat", "w") as fout:
+        with open("Results_parallel_atx.dat", "w") as fout:
             for i in range(int(N)):
                 fout.write(f"{b[i]}\n")
 
