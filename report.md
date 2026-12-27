@@ -1,150 +1,93 @@
-# Отчет по лабораторной работе №2
-# Коллективные операции MPI. Скалярное произведение и умножение транспонированной матрицы на вектор
+# Отчет по лабораторной работе №1
+# Параллельное умножение матрицы на вектор с использованием MPI в Python
 
 ## Сведения о студенте
-**Дата:** [2004-10-28]
-**Семестр:** 9
+**Семестр:** 
 **Группа:** ПИН-м-о-26-1
 **Дисциплина:** Параллельные вычисления
-**Студент:** Горчаков Роман Владимирович
-
-## Сведения о процессоре
-**Название:** 11th Gen Intel(R) Core(TM) i5-1155G7 @ 2.50GHz (2.50 GHz)
-**Количество ядер и потоков:** 4 ядра и 8 потоков
-**ОЗУ:** 16.0 Гигабайт
+**Студент:** Хетагуров Тамерлан Аланович
 
 ## Цель работы
-Закрепить навыки работы с коллективными операциями MPI (`Scatter`, `Gather`, `Reduce`, `Allreduce`).
-Реализовать параллельные алгоритмы для вычисления скалярного произведения векторов и умножения транспонированной матрицы на вектор.
-Подготовить компоненты для реализации метода сопряженных градиентов.
+Освоить базовые принципы программирования в модели передачи сообщений (Message Passing) с использованием библиотеки mpi4py для Python.
+Получить практические навыки распараллеливания вычислительной задачи (умножение матрицы на вектор) на системы с распределенной памятью.
 
 ## Теоретическая часть
-- **Скалярное произведение:** Распараллеливается путем разбиения векторов на блоки, вычисления частичных скалярных произведений на каждом процессе и последующего суммирования этих частичных результатов с помощью операции `MPI.SUM` в функциях `Reduce` или `Allreduce`.
-- **Умножение транспонированной матрицы на вектор:** Требует согласованного разбиения исходной матрицы `A` и вектора `x`. Каждый процесс умножает транспонированный свой блок матрицы `A_part.T` на свой блок вектора `x_part`. Результатом этой операции является вектор длины `N` на каждом процессе. Эти вектора затем поэлементно суммируются across всех процессов с помощью `MPI.Reduce` с операцией `MPI.SUM`.
+### Изученные концепции
+- **MPI (Message Passing Interface):** стандарт для организации параллельных вычислений в системах с распределенной памятью. В таких системах каждый процессор имеет свою локальную память, и для обмена данными между процессами используется передача сообщений.
+
+### Ключевые термины
+- **Ранг:** уникальный номер процесса в коммуникаторе
+- **Коммуникатор:** группа процессов, участвующих в вычислениях
+- **Операции точка-точка (Send и Recv):** передача данных между двумя процессами
+- **Коллективные операции (Bcast, Scatterv, Gatherv):** — взаимодействие всех процессов
 
 ## Практическая часть
 
-### Задача 1: Параллельное вычисление скалярного произведения
-**Цель:** Написать программу на Python с использованием `mpi4py`, которая вычисляет скалярное произведение двух одинаковых векторов (например, `a * a`).
+### Модуль 1: Умножение матрицы на вектор
+
+#### Задача 1: Последовательная версия
+**Цель:** Реализовать последовательную версию умножения матрицы на вектор в файле src/sequential.py.
 
 **Код:**
 ```python
 #!/usr/bin/env python3
-from mpi4py import MPI
 import numpy as np
-import sys
 
-def make_counts_displs(M, size):
-    """
-    Возвращает два массива: rcounts (сколько элементов получает каждый процесс)
-    и displs (смещение (в элементах) начала блока для процесса)
-    Сеансы распределяются почти поровну, а первые (M % size)
-    процессов получают по одному элементу больше
-    """
-    base = M // size # минимум элементов у каждого процесса
-    extra = M % size # сколько процессов получит +1 элемент
 
-    rcounts = np.array([base + 1 if rank < extra else base for rank in range(size)],
-                       dtype='i')
-    # Смещения считаем в элементах, а не в байтах – MPI будет переводить.
-    displs = np.empty(size, dtype='i')
-    displs[0] = 0
-    for i in range(1, size):
-        displs[i] = displs[i-1] + rcounts[i-1]
+def read_params(filepath="data/in.dat"):
+    """Чтение N и M из файла."""
+    with open(filepath, "r") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    N = int(lines[0])
+    M = int(lines[1])
+    return M, N
 
-    return rcounts, displs
+
+def read_matrix(filepath="data/AData.dat", M=None, N=None):
+    """Чтение матрицы A размерности M x N."""
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    A = np.array(values, dtype=np.float64).reshape(M, N)
+    return A
+
+
+def read_vector(filepath="data/xData.dat", N=None):
+    """Чтение вектора x длины N."""
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    x = np.array(values, dtype=np.float64)
+    return x
+
+
+def write_result(b, filepath="Results_sequential.dat"):
+    """Запись результата умножения."""
+    with open(filepath, "w") as f:
+        for v in b:
+            f.write(f"{v}\n")
+
+
+def sequential_mat_vec_mult(A, x):
+    """Последовательное умножение матрицы на вектор."""
+    M, N = A.shape
+    b = np.zeros(M, dtype=np.float64)
+    for j in range(M):
+        s = 0.0
+        for i in range(N):
+            s += A[j, i] * x[i]
+        b[j] = s
+    return b
 
 
 def main():
-    # 1. Инициализация MPI
-    comm = MPI.COMM_WORLD
-    rank = comm.Get_rank()
-    size = comm.Get_size()
+    M, N = read_params("data/in.dat")
+    A = read_matrix("data/AData.dat", M, N)
+    x = read_vector("data/xData.dat", N)
 
-    # Чтение/генерация данных (только на rank == 0)
-    if rank == 0:
-        # Если параметры не заданы – берём небольшие примерные размеры
-        # и заполняем матрицу/вектор случайными числами.
-        if len(sys.argv) >= 3:
-            try:
-                M = int(sys.argv[1])
-                N = int(sys.argv[2])
-                if M <= 0 or N <= 0:
-                    raise ValueError
-            except ValueError:
-                print(
-                    "Usage: mpiexec -n <proc> python parallel_addition.py M (>0) N (>0)"
-                )
-                sys.exit(1)
-        else:
-            M, N = 20, 10 # размеры по умолчанию
+    b = sequential_mat_vec_mult(A, x)
+    write_result(b, "Results_sequential.dat")
 
-        # Генерация тестовых данных
-        A = np.random.random((M, N)).astype('float64')
-        x = np.random.random(M).astype('float64')
-    else:
-        M = N = None
-        A = None
-        x = None
-
-    # Распространение размеров M и N
-    M = comm.bcast(M, root=0)
-    N = comm.bcast(N, root=0)
-
-    # Подготовка счётчиков и рассчёт локального количества строк
-    rows_counts, rows_displs = make_counts_displs(M, size) # в строках
-    local_M = rows_counts[rank] # строк у текущего процесса
-
-    # Выделяем буферы под получаемую часть матрицы и вектора
-    A_local = np.empty((local_M, N), dtype='float64')
-    x_local = np.empty(local_M, dtype='float64')
-
-    # Scatterv матрицы A
-    comm.Scatterv(
-        [A,
-         rows_counts * N, # количество элементов (не строк!)
-         rows_displs * N,
-         MPI.DOUBLE],
-        [A_local, MPI.DOUBLE],
-        root=0
-    )
-
-    # Scatterv вектора x (по тем же блокам строк)
-    comm.Scatterv(
-        [x,
-         rows_counts,
-         rows_displs,
-         MPI.DOUBLE],
-        [x_local, MPI.DOUBLE],
-        root=0
-    )
-
-    # Локальное умножение:  b_tmp = A_local.T @ x_local
-    b_tmp = np.dot(A_local.T, x_local)    # размер (N,)
-
-    # Сокращаем (reduce) по сумме всех b_tmp → b (только на rank 0)
-    if rank == 0:
-        b = np.empty(N, dtype='float64')
-    else:
-        b = None
-
-    comm.Reduce(
-        [b_tmp, MPI.DOUBLE],
-        [b, MPI.DOUBLE],
-        op=MPI.SUM,
-        root=0
-    )
-
-    # Проверка (только на rank 0)
-    if rank == 0:
-        b_seq = A.T @ x # «правильный» результат
-        diff = np.linalg.norm(b_seq - b)
-        eps = 1e-12
-
-        print(f"Размеры:  M = {M},  N = {N}")
-        print(f"||b_seq - b_parallel||_2 = {diff:e}")
-        print("Параллельный результат корректен?" +
-              ("  ДА" if diff < eps else "  НЕТ"))
+    print("Последовательная версия: результат сохранен в Results_sequential.dat")
+    print(f"Размер матрицы: {M}x{N}")
 
 
 if __name__ == "__main__":
@@ -153,187 +96,135 @@ if __name__ == "__main__":
 
 **Проверка:**
 ```bash
-python src/matrix_vector_multiplication.py
+python src/sequential.py
 ```
 
 **Результаты:**
 ```bash
-Размер вектора M = 20
-Последовательный a*a = 2870.0
-Reduce (только rank 0) = 2870.0
-Allreduce (все ранги) = 2870.0
-Reduce корректен? ДА
-Allreduce корректен? ДА
+Последовательная версия: результат сохранен в Results_sequential.dat
+Размер матрицы: 7x5
 ```
 
-#### Задача 2: Параллельное умножение транспонированной матрицы на вектор
-**Цель:** Написать программу, которая вычисляет `b = A.T @ x`, где `A` – матрица размера `M x N`, `x` – вектор длины `M`.
+|Results_sequential.dat|
+|------------------------|
+|75.0|
+|72.0|
+|96.0|
+|79.0|
+|101.0|
+|82.0|
+|88.0|
+
+
+#### Задача 2: Параллельная версия с Send/Recv
+**Цель:** Реализовать параллельную версию с использованием операций точка-точка Send и Recv.
 
 **Код:**
 ```python
 #!/usr/bin/env python3
-import sys
-import time
-
 import numpy as np
 from mpi4py import MPI
 
 
-def read_params(filename="data/in.dat"):
-    """
-    Чтение размеров матрицы из текстового файла.
-    Ожидаемый формат:
-    M - количество строк
-    N - количество столбцов
-    """
-    with open(filename, "r") as f:
-        M = int(f.readline().strip())
-        N = int(f.readline().strip())
-    return np.array(M, dtype=np.int32), np.array(N, dtype=np.int32)
+def read_params(filepath="data/in.dat"):
+    with open(filepath, "r") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    return int(lines[1]), int(lines[0])  # Возвращаем M, N
+
+
+def read_matrix(filepath="data/AData.dat", M=None, N=None):
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    return np.array(values, dtype=np.float64).reshape(M, N)
+
+
+def read_vector(filepath="data/xData.dat", N=None):
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    return np.array(values, dtype=np.float64)
+
+
+def write_result(b, filepath="Results_parallel_send_recv.dat"):
+    with open(filepath, "w") as f:
+        for v in b:
+            f.write(f"{v}\n")
 
 
 def auxiliary_arrays_determination(M, numprocs):
-    """
-    Вычисление массивов rcounts и displs для раздачи данных
-    (по строкам) через Scatterv.
-
-    rcounts[i] – количество строк, которое получит процесс i.
-    displs[i]  – смещение (в строках) начала блока в глобальном массиве.
-    """
-    rcounts = np.zeros(numprocs, dtype=np.int32)
-    displs = np.zeros(numprocs, dtype=np.int32)
-
-    if numprocs == 1:
-        # Один процесс – получает всё
-        rcounts[0] = M
-        displs[0] = 0
-    else:
-        # Делим M строк между (numprocs) процессами как равномерно,
-        # как только возможно, оставшиеся строки распределяем по первым процессам.
-        ave, res = divmod(M, numprocs)
-        for i in range(numprocs):
-            rcounts[i] = ave + (1 if i < res else 0)
-            if i == 0:
-                displs[i] = 0
-            else:
-                displs[i] = displs[i - 1] + rcounts[i - 1]
-
+    ave, res = divmod(M, numprocs)
+    rcounts = np.empty(numprocs, dtype=np.int32)
+    displs = np.empty(numprocs, dtype=np.int32)
+    displs[0] = 0
+    for k in range(numprocs):
+        rcounts[k] = ave + 1 if k < res else ave
+        if k > 0:
+            displs[k] = displs[k - 1] + rcounts[k - 1]
     return rcounts, displs
 
 
 def main():
-    # Инициализация MPI
     comm = MPI.COMM_WORLD
     rank = comm.Get_rank()
-    size = comm.Get_size()
-
-    # Чтение размеров M, N (процесс 0) и их рассылка всем процессам
-    M = np.array(0, dtype=np.int32) # количество строк
-    N = np.array(0, dtype=np.int32) # количество столбцов
+    numprocs = comm.Get_size()
 
     if rank == 0:
         M, N = read_params("data/in.dat")
-
-    # Передаём оба параметра через Bcast
-    comm.Bcast([M, MPI.INT], root=0)
-    comm.Bcast([N, MPI.INT], root=0)
-
-    # Определяем, сколько строк получит каждый процесс
-    rcounts, displs = auxiliary_arrays_determination(int(M), size)
-
-    # Количество строк у текущего процесса
-    local_M = rcounts[rank]
-
-    # Чтение и рассылка матрицы A
-    # Локальная часть матрицы (local_M × N)
-    A_loc = np.empty((local_M, int(N)), dtype=np.float64)
-
-    if rank == 0:
-        # Считываем всю матрицу из файла
-        A = np.empty((int(M), int(N)), dtype=np.float64)
-        with open("data/AData.dat", "r") as f:
-            for i in range(int(M)):
-                # строки записаны подряд, каждый элемент в отдельной строке
-                for j in range(int(N)):
-                    A[i, j] = float(f.readline().strip())
-
-        # Формируем buffer для Scatterv
-        sendbuf_A = [A.ravel(),
-                     rcounts * int(N), # количество элементов (строк * N)
-                     displs * int(N),  # смещение в элементах
-                     MPI.DOUBLE]
     else:
-        sendbuf_A = None
+        M = N = None
 
-    # Раздаём блоки матрицы
-    comm.Scatterv(sendbuf_A,
-                  [A_loc.ravel(), local_M * int(N), MPI.DOUBLE],
-                  root=0)
+    M = comm.bcast(M, root=0)
+    N = comm.bcast(N, root=0)
 
-    # Чтение и рассылка вектора x (длина M)
-    # Локальная часть вектора (длина local_M)
-    x_loc = np.empty(local_M, dtype=np.float64)
+    rcounts, displs = auxiliary_arrays_determination(M, numprocs)
+    local_M = int(rcounts[rank])
 
     if rank == 0:
-        # Считываем весь вектор
-        x = np.empty(int(M), dtype=np.float64)
-        with open("data/xData.dat", "r") as f:
-            for i in range(int(M)):
-                x[i] = float(f.readline().strip())
-
-        sendbuf_x = [x,
-                     rcounts, # количество элементов у каждого процесса
-                     displs,
-                     MPI.DOUBLE]
+        A = read_matrix("data/AData.dat", M=M, N=N)
+        x = read_vector("data/xData.dat", N=N)
     else:
-        sendbuf_x = None
+        A = None
+        x = None
 
-    # Раздаём блоки вектора
-    comm.Scatterv(sendbuf_x,
-                  [x_loc, local_M, MPI.DOUBLE],
-                  root=0)
+    x = comm.bcast(x, root=0)
 
-    # Параллельные вычисления
-    comm.Barrier() # синхронизация перед измерением времени
-    start = time.time()
+    A_part = np.empty((local_M, N), dtype=np.float64)
 
-    # A_loc.T имеет размер N × local_M, умножаем на x_loc (local_M)
-    # результат – вектор длиной N
-    b_loc = np.dot(A_loc.T, x_loc)
-
-    # Суммируем все локальные векторы в процесс 0
     if rank == 0:
-        b = np.empty(int(N), dtype=np.float64)
+        A_part[:, :] = A[0:rcounts[0], :]
+        reqs = []
+        for dest in range(1, numprocs):
+            row_start = int(displs[dest])
+            row_count = int(rcounts[dest])
+            if row_count > 0:
+                reqs.append(comm.Isend(A[row_start:row_start + row_count, :].copy(), dest=dest, tag=100))
+        MPI.Request.Waitall(reqs)
     else:
-        b = None
+        if local_M > 0:
+            comm.Recv(A_part, source=0, tag=100)
 
-    comm.Reduce([b_loc, MPI.DOUBLE],
-                [b, MPI.DOUBLE],
-                op=MPI.SUM,
-                root=0)
+    b_part = np.zeros(local_M, dtype=np.float64)
+    for j in range(local_M):
+        s = 0.0
+        for i in range(N):
+            s += A_part[j, i] * x[i]
+        b_part[j] = s
 
-    comm.Barrier()
-    elapsed = time.time() - start
-
-    # Проверка (только для процесса 0)
     if rank == 0:
-        # Последовательный результат
-        # Считываем полностью A и x
-        b_seq = np.dot(A.T, x)
+        b = np.zeros(M, dtype=np.float64)
+        b[0:rcounts[0]] = b_part
+        for src in range(1, numprocs):
+            row_start = int(displs[src])
+            row_count = int(rcounts[src])
+            if row_count > 0:
+                buf = np.empty(row_count, dtype=np.float64)
+                comm.Recv(buf, source=src, tag=200)
+                b[row_start:row_start + row_count] = buf
 
-        # Сравнение
-        diff_norm = np.linalg.norm(b - b_seq)
-        if diff_norm < 1e-12:
-            print("Проверка пройдена: параллельный и последовательный результаты совпадают.")
-        else:
-            print(f"Внимание! Норма разницы = {diff_norm:e}")
-
-        print(f"Время вычисления (только умножение + редукция): {elapsed:.6f} с")
-
-        # Записываем результат в файл
-        with open("Results_parallel_atx.dat", "w") as fout:
-            for i in range(int(N)):
-                fout.write(f"{b[i]}\n")
+        write_result(b, "Results_parallel_send_recv.dat")
+        print("Параллельная версия (Send/Recv): результат сохранен в Results_parallel_send_recv.dat")
+    else:
+        if local_M > 0:
+            comm.Send(b_part.copy(), dest=0, tag=200)
 
 
 if __name__ == "__main__":
@@ -342,19 +233,183 @@ if __name__ == "__main__":
 
 **Проверка:**
 ```bash
-python src/parallel_addition.py
+python src/parallel_send_recv.py
 ```
 
 **Результаты:**
 ```bash
-Проверка пройдена: параллельный и последовательный результаты совпадают.
-Время вычисления (только умножение + редукция): 0.000000 с
+Параллельная версия (Send/Recv): результат сохранен в Results_parallel_send_recv.dat
 ```
+
+|Results_parallel_send_recv.dat|
+|------------------------|
+|75.0|
+|72.0|
+|96.0|
+|79.0|
+|101.0|
+|82.0|
+|88.0|
+
+
+#### Задача 3: Параллельная версия с Scatterv/Gatherv
+**Цель:** Реализовать параллельную версию с использованием коллективных операций Scatterv и Gatherv.
+
+**Код:**
+```python
+#!/usr/bin/env python3
+import numpy as np
+from mpi4py import MPI
+
+def read_params(filepath="data/in.dat"):
+    with open(filepath, "r") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    return int(lines[1]), int(lines[0]) # M, N
+
+def read_matrix(filepath="data/AData.dat", M=None, N=None):
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    return np.array(values, dtype=np.float64).reshape(M, N)
+
+def read_vector(filepath="data/xData.dat", N=None):
+    with open(filepath, "r") as f:
+        values = [float(line.strip()) for line in f if line.strip()]
+    return np.array(values, dtype=np.float64)
+
+def write_result(b, filepath="Results_parallel_scatterv.dat"):
+    with open(filepath, "w") as f:
+        for v in b:
+            f.write(f"{v}\n")
+
+def auxiliary_arrays_determination(M, numprocs):
+    ave, res = divmod(M, numprocs)
+    rcounts = np.empty(numprocs, dtype=np.int32)
+    displs = np.empty(numprocs, dtype=np.int32)
+    displs[0] = 0
+    for k in range(numprocs):
+        rcounts[k] = ave + 1 if k < res else ave
+        if k > 0:
+            displs[k] = displs[k - 1] + rcounts[k - 1]
+    return rcounts, displs
+
+def main():
+    comm = MPI.COMM_WORLD
+    rank = comm.Get_rank()
+    numprocs = comm.Get_size()
+
+    if rank == 0:
+        M, N = read_params("data/in.dat")
+    else:
+        M = N = None
+
+    M = comm.bcast(M, root=0)
+    N = comm.bcast(N, root=0)
+
+    rcounts_rows, displs_rows = auxiliary_arrays_determination(M, numprocs)
+    local_M = int(rcounts_rows[rank])
+
+    sendcounts_A = (rcounts_rows * N).astype(np.int32)
+    displs_A = (displs_rows * N).astype(np.int32)
+
+    if rank == 0:
+        A = read_matrix("data/AData.dat", M=M, N=N)
+        x = read_vector("data/xData.dat", N=N)
+    else:
+        A = None
+        x = None
+
+    x = comm.bcast(x, root=0)
+
+    A_part = np.empty((local_M, N), dtype=np.float64)
+    comm.Scatterv([A, sendcounts_A, displs_A, MPI.DOUBLE],
+                  [A_part, local_M * N, MPI.DOUBLE],
+                  root=0)
+
+    b_part = np.zeros(local_M, dtype=np.float64)
+    for j in range(local_M):
+        s = 0.0
+        for i in range(N):
+            s += A_part[j, i] * x[i]
+        b_part[j] = s
+
+    if rank == 0:
+        b = np.empty(M, dtype=np.float64)
+    else:
+        b = None
+
+    comm.Gatherv([b_part, local_M, MPI.DOUBLE],
+                 [b, rcounts_rows, displs_rows, MPI.DOUBLE],
+                 root=0)
+
+    if rank == 0:
+        write_result(b, "Results_parallel_scatterv.dat")
+        print("Параллельная версия (Scatterv/Gatherv): результат сохранен в Results_parallel_scatterv.dat")
+
+if __name__ == "__main__":
+    main()
+```
+
+**Проверка:**
+```bash
+python src/parallel_scatterv.py
+```
+
+**Результаты:**
+```bash
+Execution time: 0.0010 seconds
+14.0
+32.0
+50.0
+68.0
+86.0
+```
+
+|Results_parallel_scatterv.dat|
+|------------------------|
+|75.0|
+|72.0|
+|96.0|
+|79.0|
+|101.0|
+|82.0|
+|88.0|
+
+#### Задача 4: Обработка произвольного размера
+**Цель:** Убедиться, что ваша программа корректно работает, когда M не делится без остатка на число процессов.
+
+**Выполненные действия:**
+1. Запускаем скрипт parallel_send_recv.py с 1, 2, 3 и 4 процессами
+
+**Проверка:**
+```bash
+mpiexec -n 1 python src/parallel_send_recv.py
+mpiexec -n 2 python src/parallel_send_recv.py
+mpiexec -n 3 python src/parallel_send_recv.py
+mpiexec -n 4 python src/parallel_send_recv.py
+```
+
+**Результаты:**
+|Results_parallel_send_recv.dat|
+|------------------------|
+|75.0|
+|72.0|
+|96.0|
+|79.0|
+|101.0|
+|82.0|
+|88.0|
+
+**Выводы и объяснения:**
+Скорость работы программы на последовательной версии примерно идентично скорости работы программы на параллельных версиях.
+
 
 ## Результаты выполнения
 
 ### Сводная таблица результатов
-| Задача | Статус | Ключевые наблюдения |
+| Модуль | Задача | Статус | Ключевые наблюдения |
 |--------|--------|--------|---------------------|
-| 1 | ✅ Выполнено | Реализована и работает Часть 1 с использованием `MPI.Reduce` |
-| 2 | ✅ Выполнено | В Части 2 корректно используется `MPI.Scatterv` для распределения `A` и `x` и `MPI.Reduce` для сбора результата |
+| 1 | 1 | ✅ Выполнено | Корректное чтение данных, вычисление, запись результата |
+| 1 | 2 | ✅ Выполнено | Корректная реализация с обработкой произвольного размера |
+| 1 | 3 | ✅ Выполнено | Корректная реализация с обработкой произвольного размера |
+| 1 | 4 | ✅ Выполнено | Корректная работа при M % numprocs != 0 |
+
