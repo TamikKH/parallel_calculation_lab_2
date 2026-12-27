@@ -73,7 +73,7 @@ def main():
                     raise ValueError
             except ValueError:
                 print(
-                    "Usage: mpiexec -n <proc> python parallel_atx.py M (>0) N (>0)"
+                    "Usage: mpiexec -n <proc> python parallel_addition.py M (>0) N (>0)"
                 )
                 sys.exit(1)
         else:
@@ -153,7 +153,7 @@ if __name__ == "__main__":
 
 **Проверка:**
 ```bash
-python src/parallel_dot.py
+python src/matrix_vector_multiplication.py
 ```
 
 **Результаты:**
@@ -342,7 +342,7 @@ if __name__ == "__main__":
 
 **Проверка:**
 ```bash
-python src/parallel_atx.py
+python src/parallel_addition.py
 ```
 
 **Результаты:**
