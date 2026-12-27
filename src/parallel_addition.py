@@ -100,7 +100,7 @@ def print_report(M, size, rcounts, seq_dot, t_seq,
 
 
 def main():
-    M = 1_000_000
+    M = 1000000
 
     rcounts, displs = compute_partition(M, size)
     a, seq_dot, t_seq = generate_vector(M, rank)
